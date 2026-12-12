@@ -1,20 +1,20 @@
 import {game,initial} from './simulation.js';
 import {starts,terrain,hazards,sweets,gapsForStage} from './course.js';
 import {renderer,perspective,tabletop,multiply} from './render.js';
-import {spatialInput,drawControls} from './spatial-controls.js';
+import {spatialInput,drawControls,handIsOpen} from './spatial-controls.js';
 import {drawSkylands,drawKeycap,drawCourier,drawArch} from './skylands.js';
 import {frameMeter} from './xr-perf.js';
 const diagnostics=new URLSearchParams(globalThis.location?.search??'').get('xrperf')==='1';
 let meter=null,lastReport=null,peakBatch=null;
 const el=id=>document.getElementById(id), canvas=el('view'), xr=el('xr'), reset=el('reset');
 const dict={
- en:{hint:'Cross the floating keycaps. Jump the bright gaps and collect sparks. Keyboard/touch in windowed mode. In XR, use the controller or point and pinch the nearby key deck.',reset:'Restart stage',checking:'Checking Full Space…',unsupported:'Full Space unavailable',supported:'Enter Full Space',exit:'Exit Full Space',stage:'Stage',speed:'Speed XP',lost:'Try again',win:'Stage cleared',end:'Course complete',err:'Could not start immersive mode; desktop mode is still available.'},
- zh:{hint:'踏过漂浮键帽，跳过发光缺口，收集光点。普通模式支持键盘与触屏；全空间可用手柄，也可指向悬浮键盘捏合。',reset:'重开本关',checking:'正在检查全空间…',unsupported:'当前设备不支持全空间',supported:'进入全空间',exit:'退出全空间',stage:'关卡',speed:'速度经验',lost:'再试一次',win:'通过本关',end:'完成赛程',err:'全空间启动失败，仍可使用普通模式。'}
+ en:{hint:'Cross the floating keycaps. Jump the bright gaps and collect sparks. Keyboard/touch in windowed mode. In XR, pinch the arrows; tap the double chevron to run with one hand and the gold key to jump. Controller optional.',reset:'Restart stage',checking:'Checking Full Space…',unsupported:'Full Space unavailable',supported:'Enter Full Space',exit:'Exit Full Space',stage:'Stage',speed:'Speed XP',lost:'Try again',win:'Stage cleared',end:'Course complete',err:'Could not start immersive mode; desktop mode is still available.'},
+ zh:{hint:'踏过漂浮键帽，跳过发光缺口，收集光点。普通模式支持键盘与触屏；全空间捏合悬浮键盘：双箭头切换单手奔跑，金色键跳跃。手柄可选。',reset:'重开本关',checking:'正在检查全空间…',unsupported:'当前设备不支持全空间',supported:'进入全空间',exit:'退出全空间',stage:'关卡',speed:'速度经验',lost:'再试一次',win:'通过本关',end:'完成赛程',err:'全空间启动失败，仍可使用普通模式。'}
 };
 let lang=(navigator.languages??[navigator.language]).find(x=>/^zh|^en/i.test(x))?.startsWith('zh')?'zh':'en';
 let canXR=null, session=null, layer=null, space=null, last=null, status='', transitioning=false;
 const state=initial();
-const sim=game(state,(name)=>{if(['lose','win','complete'].includes(name))status={lose:'lost',win:'win',complete:'end'}[name]});
+const sim=game(state,(name)=>{if(['lose','win','complete'].includes(name)){controls.stopRun();status={lose:'lost',win:'win',complete:'end'}[name]}});
 const keys=new Set(), touches=new Map(), controls=spatialInput();
 let previousJump=false,r;
 function updateUI(){
@@ -31,8 +31,8 @@ addEventListener('keydown',e=>{
  const k=keymap(e.key);if(!k||e.metaKey||e.ctrlKey||e.altKey)return;e.preventDefault();keys.add(k);
 });
 addEventListener('keyup',e=>{const k=keymap(e.key);if(k)keys.delete(k)});
-function clearInput(){keys.clear();touches.clear();controls.clear();previousJump=false;last=null;for(const b of document.querySelectorAll('[data-key]'))b.classList.remove('active')}
-addEventListener('blur',clearInput);document.addEventListener('visibilitychange',clearInput);
+function clearInput(suspend=false){keys.clear();touches.clear();if(suspend)controls.suspend();else controls.clear();previousJump=false;last=null;for(const b of document.querySelectorAll('[data-key]'))b.classList.remove('active')}
+addEventListener('blur',()=>clearInput(!!session));document.addEventListener('visibilitychange',()=>clearInput(!!session));
 for(const b of document.querySelectorAll('[data-key]')){
  b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);touches.set(e.pointerId,b.dataset.key);b.classList.add('active')});
  for(const event of ['pointerup','pointercancel','lostpointercapture']) b.addEventListener(event,e=>{touches.delete(e.pointerId);b.classList.remove('active')});
@@ -42,8 +42,8 @@ reset.addEventListener('click',()=>{sim.reset();status='';clearInput();updateUI(
 el('lang').addEventListener('click',()=>{lang=lang==='zh'?'en':'zh';updateUI()});
 function tick(now,inputSession){
  const dt=last===null?0:Math.min(.04,Math.max(0,(now-last)/1000));last=now;
- const down=k=>keys.has(k)||[...touches.values()].includes(k)||[...controls.held.values()].includes(k);const input={up:down('up'),down:down('down'),left:down('left'),right:down('right'),slow:down('slow')};
- for(const src of inputSession?.inputSources??[]){
+ const down=k=>keys.has(k)||[...touches.values()].includes(k)||controls.down(k,now);const input={up:down('up'),down:down('down'),left:down('left'),right:down('right'),slow:down('slow')};
+ for(const src of controls.hasPriority(now)?[]:inputSession?.inputSources??[]){
    const a=src.gamepad?.axes;if(!a||a.length<2)continue;
    const [x,y]=a.length>=4?[a[2],a[3]]:[a[0],a[1]];
    if(src.handedness!=='right'||inputSession.inputSources.length===1){input.left||=x<-.27;input.right||=x>.27;input.up||=y<-.27;input.down||=y>.27}
@@ -92,8 +92,8 @@ function desktop(now){
 }
 function immersive(now,frame){
  const s=frame.session;if(session!==s)return;s.requestAnimationFrame(immersive);
- const pose=frame.getViewerPose(space);if(!pose||s.visibilityState!=='visible'){last=null;controls.clear();meter?.interrupt();return}
- controls.update(Array.from(s.inputSources),src=>ray(frame,src));
+ const pose=frame.getViewerPose(space);if(!pose||s.visibilityState!=='visible'){last=null;controls.suspend();meter?.interrupt();return}
+ controls.update(Array.from(s.inputSources),src=>ray(frame,src),src=>handIsOpen(frame,src,space));
  tick(now,s);model(true);r.clear(layer.framebuffer);
  let stereoViews=0;
  for(const view of pose.views){const v=layer.getViewport(view);if(v){r.draw(v.x,v.y,v.width,v.height,multiply(view.projectionMatrix,view.transform.inverse.matrix));stereoViews++}}
@@ -113,9 +113,13 @@ xr.addEventListener('click',async()=>{
    const nextLayer=new XRWebGLLayer(acquired,r.gl);
    const nextSpace=await acquired.requestReferenceSpace('local');
    acquired.updateRenderState({baseLayer:nextLayer,depthNear:.05,depthFar:50});
-   acquired.addEventListener('selectstart',e=>{if(session===acquired&&session.visibilityState==='visible')controls.start(e.inputSource,ray(e.frame,e.inputSource),()=>sim.jump())});
+   acquired.addEventListener('selectstart',e=>{
+     if(session!==acquired||session.visibilityState!=='visible')return;
+     if(!e.inputSource.hand&&e.inputSource.gamepad&&Array.from(acquired.inputSources).some(s=>s.hand&&ray(e.frame,s)))return;
+     controls.start(e.inputSource,ray(e.frame,e.inputSource),()=>sim.jump(),e.frame?.predictedDisplayTime??performance.now());
+   });
    acquired.addEventListener('selectend',e=>controls.stop(e.inputSource));
-   acquired.addEventListener('visibilitychange',()=>{clearInput();meter?.interrupt()});
+   acquired.addEventListener('visibilitychange',()=>{clearInput(true);meter?.interrupt()});
    session=acquired;layer=nextLayer;space=nextSpace;meter=diagnostics?frameMeter():null;peakBatch=null;lastReport=null;clearInput();acquired.requestAnimationFrame(immersive);
  }catch(e){try{await acquired?.end()}catch{}el('error').textContent=dict[lang].err;console.warn('XR:',e?.message)}
  finally{transitioning=false;updateUI()}
