@@ -4,8 +4,9 @@ import {renderer,perspective,tabletop,multiply} from './render.js';
 import {spatialInput,drawControls,handIsOpen} from './spatial-controls.js';
 import {drawSkylands,drawKeycap,drawCourier,drawArch} from './skylands.js';
 import {frameMeter} from './xr-perf.js';
+import {trackXRRefresh} from './xr-refresh.js';
 const diagnostics=new URLSearchParams(globalThis.location?.search??'').get('xrperf')==='1';
-let meter=null,lastReport=null,peakBatch=null;
+let meter=null,lastReport=null,peakBatch=null,refresh=null;
 const el=id=>document.getElementById(id), canvas=el('view'), xr=el('xr'), reset=el('reset');
 const dict={
  en:{hint:'Cross the floating keycaps. Jump the bright gaps and collect sparks. Keyboard/touch in windowed mode. In XR, pinch the arrows; tap the double chevron to run with one hand and the gold key to jump. Controller optional.',reset:'Restart stage',checking:'Checking Full Space…',unsupported:'Full Space unavailable',supported:'Enter Full Space',exit:'Exit Full Space',stage:'Stage',speed:'Speed XP',lost:'Try again',win:'Stage cleared',end:'Course complete',err:'Could not start immersive mode; desktop mode is still available.'},
@@ -108,7 +109,7 @@ xr.addEventListener('click',async()=>{
  let acquired=null;
  try{
    acquired=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['hand-tracking']});
-   acquired.addEventListener('end',()=>{if(session!==acquired)return;if(meter){lastReport={...meter.report(),peakBatch};showPerf(lastReport);console.info('XR callback cadence (local):',lastReport);meter=null;}session=layer=space=null;clearInput();updateUI();requestAnimationFrame(desktop)},{once:true});
+   acquired.addEventListener('end',()=>{if(session!==acquired)return;const nominal=refresh?.stop();refresh=null;if(meter){lastReport={...meter.report(),peakBatch,nominal};showPerf(lastReport);console.info('XR callback cadence (local):',lastReport);meter=null;}session=layer=space=null;clearInput();updateUI();requestAnimationFrame(desktop)},{once:true});
    await r.gl.makeXRCompatible();
    const nextLayer=new XRWebGLLayer(acquired,r.gl);
    const nextSpace=await acquired.requestReferenceSpace('local');
@@ -120,7 +121,7 @@ xr.addEventListener('click',async()=>{
    });
    acquired.addEventListener('selectend',e=>controls.stop(e.inputSource));
    acquired.addEventListener('visibilitychange',()=>{clearInput(true);meter?.interrupt()});
-   session=acquired;layer=nextLayer;space=nextSpace;meter=diagnostics?frameMeter():null;peakBatch=null;lastReport=null;clearInput();acquired.requestAnimationFrame(immersive);
+   session=acquired;layer=nextLayer;space=nextSpace;meter=diagnostics?frameMeter():null;peakBatch=null;lastReport=null;clearInput();refresh=trackXRRefresh(acquired);acquired.requestAnimationFrame(immersive);
  }catch(e){try{await acquired?.end()}catch{}el('error').textContent=dict[lang].err;console.warn('XR:',e?.message)}
  finally{transitioning=false;updateUI()}
 });
@@ -128,13 +129,15 @@ try{r=renderer(canvas);requestAnimationFrame(desktop);if(navigator.xr)navigator.
 catch(e){canXR=false;el('error').textContent=e.message}
 updateUI();
 
-if(diagnostics)globalThis.keycapXRPerf=()=>meter?{...meter.report(),peakBatch}:lastReport;
+if(diagnostics)globalThis.keycapXRPerf=()=>meter?{...meter.report(),peakBatch,nominal:refresh?.report()}:lastReport;
 function showPerf(report){
  const node=el('xr-report');
  if(!node)return;
- const round=(x)=>x===null?'—':x.toFixed(1);
+ const round=(x)=>x==null?'—':x.toFixed(1);
+ const {initialHz,latestHz}=report.nominal??{};
+ const rates=initialHz===latestHz?round(initialHz):round(initialHz)+' → '+round(latestHz);
  node.textContent=lang==='zh'
-   ? `XR 回调均值 ${round(report.fps)} fps · P95 ${round(report.p95Ms)} ms\n≥50 ms ${report.atLeast50Ms} 次 · 样本 ${report.intervals}`
-   : `XR callbacks ${round(report.fps)} fps · P95 ${round(report.p95Ms)} ms\n≥50 ms ${report.atLeast50Ms} · ${report.intervals} intervals`;
+   ? `XR 回调均值 ${round(report.fps)} fps · P95 ${round(report.p95Ms)} ms\n≥50 ms ${report.atLeast50Ms} 次 · 样本 ${report.intervals} · 会话标称 ${rates} Hz`
+   : `XR callbacks ${round(report.fps)} fps · P95 ${round(report.p95Ms)} ms\n≥50 ms ${report.atLeast50Ms} · ${report.intervals} intervals · nominal session ${rates} Hz`;
  node.hidden=false;
 }

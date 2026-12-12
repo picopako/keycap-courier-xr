@@ -4,10 +4,11 @@ test('windowed and mocked XR lifecycle: trusted-click request, stereo views, den
  class Element extends EventTarget {
    constructor(){super();this.textContent='';this.disabled=false;this.style={};this.clientWidth=800;this.clientHeight=500}
  }
- const els=Object.fromEntries(['view','xr','reset','hint','lang','info','error'].map(k=>[k,new Element()]));
+ const els=Object.fromEntries(['view','xr','reset','hint','lang','info','error','xr-report'].map(k=>[k,new Element()]));
  const doc=new EventTarget();
  Object.assign(doc,{documentElement:{lang:'en'},activeElement:null,getElementById:id=>els[id],querySelectorAll:()=>[]});
  globalThis.document=doc;
+ globalThis.location={search:'?xrperf=1'};
  globalThis.addEventListener=()=>{};
  const events={draws:0,uploads:0,requests:0,views:0};
  const gl=new Proxy({getShaderParameter:()=>true,getProgramParameter:()=>true,drawElements:()=>events.draws++,bufferData:(target,type,usage)=>{if(type instanceof Uint8Array)events.uploads++},makeXRCompatible:async()=>{}},{get:(t,p)=>t[p]??(typeof p==='string'&&p.toUpperCase()===p?1:()=>({}))});
@@ -17,7 +18,8 @@ test('windowed and mocked XR lifecycle: trusted-click request, stereo views, den
  const views=Array.from({length:2},()=>({projectionMatrix:id,transform:{inverse:{matrix:id}}}));
  let immersiveFrames=[],session,allowed=false,inside=false;
  class Session extends EventTarget {
-   constructor(){super();this.inputSources=[];this.visibilityState='visible'}
+   constructor(){super();this.inputSources=[];this.visibilityState='visible';this.frameRate=72;this.supportedFrameRates=Float32Array.of(72,90)}
+   async updateTargetFrameRate(n){assert.equal(n,90);this.frameRate=n;this.dispatchEvent(new Event('frameratechange'))}
    requestReferenceSpace(mode){assert.equal(mode,'local');return Promise.resolve({})}
    updateRenderState({baseLayer}){assert.ok(baseLayer)}
    requestAnimationFrame(fn){immersiveFrames.push(fn)}
@@ -47,5 +49,9 @@ test('windowed and mocked XR lifecycle: trusted-click request, stereo views, den
  assert.equal(events.views,2);assert.equal(events.requests,2);
  els.xr.dispatchEvent(new Event('click'));
  assert.equal(els.xr.textContent,'Enter Full Space');
+ assert.equal(keycapXRPerf().nominal.initialHz,72);
+ assert.equal(keycapXRPerf().nominal.latestHz,90);
+ assert.equal(keycapXRPerf().nominal.request,'accepted');
+ assert.match(els['xr-report'].textContent,/nominal session 72.0 → 90.0 Hz/);
  desktopFrames.shift()(152);assert.equal(events.draws,5);
 });
