@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="./style.css">
+<title>Keycap Courier XR / 键帽信使</title>
+</head>
+<body>
+<main>
+ <canvas id="view" aria-label="Keycap Courier game"></canvas>
+ <section class="overlay">
+ <div class="eyebrow">PicoPako · WEBXR</div>
+ <h1>Keycap Courier <em>XR</em></h1>
+ <p id="hint">Cross the floating keycaps. Jump the bright gaps and collect sparks.</p>
+ <div class="tools"><button id="xr" disabled>Checking Full Space…</button><button id="reset">Restart stage</button><button id="lang">中文</button></div>
+ <div id="info" role="status"></div><div id="error" role="alert"></div><pre id="xr-report" hidden></pre>
+ </section>
+ <nav class="inputs" aria-label="Touch controls"><button data-key="left" aria-label="Left">◄</button><button data-key="up" aria-label="Forward">▲</button><button data-key="down" aria-label="Back">▼</button><button data-key="right" aria-label="Right">►</button><button data-key="jump" aria-label="Jump">✦</button></nav>
+ <div class="credit"><a href="https://github.com/kevintngo/keyboard-skies">Original game / 原作 ↗</a></div>
+</main>
+<script type="module" src="./src/app.js"></script>
+</body></html>
